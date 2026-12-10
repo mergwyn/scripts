@@ -17,6 +17,7 @@ log()     { echo "$@" ; }
 log_err() { >&2 echo "$@" ; }
 
 # default values
+script=humax-sync
 humaxHost=humax.theclarkhome.com
 HumaxExport="${humaxHost}:/mnt/hd2"
 NFSopts="rw,nosuid,soft,noatime,nolock,intr,rsize=131072,wsize=131072,noauto"
@@ -47,10 +48,10 @@ while true ; do
           mount -t nfs -o "${NFSopts}" "${HumaxExport}" "${humaxShare}"
           log_debug "mount ${humaxShare} returned $?"
 
-          # Optionally try to start process_media_job
-          if systemctl is-enabled process_media.timer ; then
-            log_notice "process_media seems to be enabled so start service"
-            systemctl start process_media.service
+          # Optionally try to start processing job
+          if systemctl is-enabled ${script}.timer ; then
+            log_notice "${script} seems to be enabled so start service"
+            systemctl start ${script}.service
           fi
         fi
       fi
