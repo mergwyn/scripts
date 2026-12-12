@@ -334,7 +334,7 @@ transfer() {
 }
 
 copy_new() {
-  local f dir name lib base out_dir out id series
+  local f dir name lib base out_dir out year series
   while IFS= read -r -d '' f; do
     dir=${f%/*}
     pruned "$f" && continue
@@ -354,17 +354,17 @@ copy_new() {
 
     name=${f##*/}; name=${name%.*}
     out_dir="$DEST_DIR/$lib${dir#"$base"}"
-    out="$out_dir/$name.$OUT_EXT"
 
-    # TV: tag the series folder with the TMDB id for Plex matching.
-    if [[ $lib == TV && -f $dir/.tmdbid ]]; then
-      id=$(tr -d '[:space:]' <"$dir/.tmdbid")
-      if [[ $id =~ ^[0-9]+$ ]]; then
+    # TV: tag the series folder with the series release year for Plex matching.
+    if [[ $lib == TV && -f "$dir/.seriesyear" ]]; then
+      year=$(tr -d '[:space:]' <"$dir/.seriesyear")
+      if [[ $year =~ ^[0-9]{4}$ ]]; then
         series=${dir##*/}
-        [[ $series == *"{tmdb-"* ]] || series="$series {tmdb-$id}"
+        [[ $series == *"($year)"* ]] || series="$series ($year)"
         out_dir="${out_dir%/*}/$series"
       fi
     fi
+    out="$out_dir/$name.$OUT_EXT"
 
     if [[ -e $out ]]; then
       log "Output already present, adopting: $out"
