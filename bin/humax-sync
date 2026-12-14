@@ -16,7 +16,10 @@
 #      A recording moved on the Humax (same file name, new folder) just updates the
 #      state. A recording renamed on the Humax counts as "gone": the old NAS copy
 #      is trashed and the renamed recording is copied again.
-#   4. Copies new, finished, decrypted recordings to the NAS as .mp4.
+#   4. Copies new, finished, decrypted recordings to the NAS as .mp4. Films and TV
+#      are named for Plex by humax-name (Sonarr / .hmt); the Humax files are never
+#      renamed. No confident match keeps the Humax name; a failed lookup is retried
+#      on the next run. A repeat of a recording already copied is left on the Humax.
 #      VIDEO_MODE=auto (default): progressive video is copied as is (fast, no quality
 #      loss); interlaced video is deinterlaced and re-encoded on the GPU. Audio is
 #      always re-encoded to AAC. If a copy fails the checks, the GPU path is tried.
@@ -35,6 +38,14 @@
 #   */30 * * * * /usr/local/bin/humax-sync >> /var/log/humax-sync.log 2>&1
 
 set -u -o pipefail
+
+conf=${HUMAX_SYNC_CONF:-/etc/default/humax-sync}
+if [[ -f $conf ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$conf"
+  set +a
+fi
 
 # ---- Settings (override from the environment if needed) -------------------
 HUMAX_MOUNT=${HUMAX_MOUNT:-/nfs/humax.theclarkhome.com}
@@ -93,6 +104,8 @@ humax_up() {
 
 record()       { [[ -n $DRYRUN ]] || printf '%s|%s\n' "$1" "$2" >>"$STATE"; }
 in_state()     { awk -F'|' -v f="$1" '$2 == f { found = 1 } END { exit !found }' "$STATE"; }
+# True if the state already maps output $1 to a different recording than $2.
+claimed_by_other() { awk -F'|' -v o="$1" -v i="$2" '$1 == o && $2 != i { found = 1 } END { exit !found }' "$STATE"; }
 is_encrypted() { hmt2k "${1%.*}.hmt" 2>/dev/null | grep -q "Recording is encrypted on disk"; }
 duration()     { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" 2>/dev/null; }
 
@@ -334,7 +347,7 @@ transfer() {
 }
 
 copy_new() {
-  local f dir name lib base out_dir out year series
+  local f dir name lib base out_dir out fallback rel rc
   while IFS= read -r -d '' f; do
     dir=${f%/*}
     pruned "$f" && continue
@@ -352,19 +365,30 @@ copy_new() {
       lib=Other; base=$HUMAX_DIR
     fi
 
+    # Default: keep the Humax name and folder layout.
     name=${f##*/}; name=${name%.*}
-    out_dir="$DEST_DIR/$lib${dir#"$base"}"
+    fallback="$DEST_DIR/$lib${dir#"$base"}/$name.$OUT_EXT"
+    out=$fallback
 
-    # TV: tag the series folder with the series release year for Plex matching.
-    if [[ $lib == TV && -f "$dir/.seriesyear" ]]; then
-      year=$(tr -d '[:space:]' <"$dir/.seriesyear")
-      if [[ $year =~ ^[0-9]{4}$ ]]; then
-        series=${dir##*/}
-        [[ $series == *"($year)"* ]] || series="$series ($year)"
-        out_dir="${out_dir%/*}/$series"
-      fi
+    # Films and TV: ask humax-name for a Plex-friendly name. Exit 2 = no confident
+    # match (keep the Humax name); anything else = lookup failed, retry next run.
+    if [[ $lib != Other ]]; then
+      rel=$(humax-name ${DRYRUN:+-n} ${DEBUG:+-v} --root "$HUMAX_DIR" "$f"); rc=$?
+      case $rc in
+        0) out="$DEST_DIR/$rel.$OUT_EXT" ;;
+        2) ;;
+        *) warn "name lookup failed, will retry: $f"; continue ;;
+      esac
     fi
-    out="$out_dir/$name.$OUT_EXT"
+
+    # A repeat maps to the name of a recording already copied. Leave it on the
+    # Humax (never share one output between two recordings, or deleting the NAS
+    # file would delete both). Shown with -d only, to keep the log quiet.
+    if claimed_by_other "$out" "$f"; then
+      debug "duplicate of ${out#"$DEST_DIR"/}, leaving on Humax: $f"
+      continue
+    fi
+    out_dir=${out%/*}
 
     if [[ -e $out ]]; then
       log "Output already present, adopting: $out"
@@ -372,7 +396,7 @@ copy_new() {
       continue
     fi
 
-    log "Copying to $lib: $f"
+    log "Copying to $lib: $f -> ${out#"$DEST_DIR"/}"
     run mkdir -p "$out_dir" || continue
     if transfer "$f" "$out"; then
       record "$out" "$f"
@@ -398,7 +422,7 @@ case $VIDEO_MODE in
   *) warn "invalid VIDEO_MODE: $VIDEO_MODE (use auto, vaapi or copy)"; exit 1 ;;
 esac
 
-need=(hmt2k flock timeout mountpoint awk)
+need=(hmt2k humax-name flock timeout mountpoint awk)
 [[ $OUT_EXT == ts ]] || need+=(ffmpeg ffprobe)
 for cmd in "${need[@]}"; do
   command -v "$cmd" >/dev/null || { warn "required command not found in PATH: $cmd"; exit 1; }
