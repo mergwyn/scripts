@@ -39,6 +39,9 @@
 
 set -u -o pipefail
 
+# ---- Settings file (optional) ----------------------------------------------
+# Values in the file override the environment and the defaults below, and are
+# exported so humax-name sees them (SONARR_URL, SONARR_API_KEY, ...).
 conf=${HUMAX_SYNC_CONF:-/etc/default/humax-sync}
 if [[ -f $conf ]]; then
   set -a
@@ -47,7 +50,7 @@ if [[ -f $conf ]]; then
   set +a
 fi
 
-# ---- Settings (override from the environment if needed) -------------------
+# ---- Defaults (override in the settings file or the environment) -----------
 HUMAX_MOUNT=${HUMAX_MOUNT:-/nfs/humax.theclarkhome.com}
 HUMAX_DIR=${HUMAX_DIR:-"$HUMAX_MOUNT/My Video"}
 DEST_DIR=${DEST_DIR:-/srv/media/humax}

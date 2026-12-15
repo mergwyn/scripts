@@ -4,7 +4,7 @@
 Usage: humax-name [-n] [-v] [--root DIR] RECORDING.ts
 
 Prints one line on stdout, without extension, for example:
-    TV/Some Show (2019)/Some Show - S01E02 - Episode Title
+    TV/Some Show (2019)/Some Show (2019) - S01E02 - Episode Title
     Films/Some Film (1953)
 
 Exit status:
@@ -33,7 +33,7 @@ import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-SONARR_URL = os.environ.get("SONARR_URL", "http://sonarr.theclarhome.com").rstrip("/")
+SONARR_URL = os.environ.get("SONARR_URL", "http://localhost:8989").rstrip("/")
 API_KEY = os.environ.get("SONARR_API_KEY", "")
 ROOT_FOLDER = os.environ.get("SONARR_ROOT_FOLDER", "/data/humax/TV")
 QUALITY_PROFILE_ID = int(os.environ.get("SONARR_QUALITY_PROFILE_ID", "1"))
@@ -249,6 +249,15 @@ def best_episode(episodes, rec_date, hmt_text):
     return scored[0] if scored else (0.0, None, "")
 
 
+def series_title_year(series):
+    """Sonarr's "Series TitleYear": the title, with " (year)" added if missing."""
+    title = series["title"]
+    year = series.get("year")
+    if re.search(r"\(\d{4}\)\s*$", title) or not (isinstance(year, int) and 1900 <= year <= 2100):
+        return title
+    return f"{title} ({year})"
+
+
 def name_tv(ts, root, dry_run):
     series_dir = os.path.dirname(ts)
     tvdb_id = read_tvdb_id(series_dir)
@@ -265,17 +274,16 @@ def name_tv(ts, root, dry_run):
     if not ep or score < MIN_SCORE:
         raise NoMatch(f"no confident match (best score {score:.2f})")
 
-    show = sanitize(series["title"], "Show")
+    title_year = series_title_year(series)
     ep_title = sanitize(ep.get("title") or f"Episode {ep['episodeNumber']:02d}", "Episode")
-    stem = f"{show} - S{ep['seasonNumber']:02d}E{ep['episodeNumber']:02d} - {ep_title}"
+    stem = (f"{sanitize(title_year, 'Show')} - "
+            f"S{ep['seasonNumber']:02d}E{ep['episodeNumber']:02d} - {ep_title}")
 
-    # Keep the Humax folder layout; tag the series folder with Sonarr's year.
-    rel = os.path.relpath(series_dir, root)
-    parent, last = os.path.split(rel) if rel != "." else ("", os.path.basename(series_dir))
-    year = series.get("year")
-    if isinstance(year, int) and 1900 <= year <= 2100 and f"({year})" not in last:
-        last = f"{last} ({year})"
-    parts = ["TV"] + [p for p in parent.split(os.sep) if p] + [last, stem]
+    # The series folder is Sonarr's own: the last part of the series path, else
+    # the title with its year. Parent folders above the Humax series folder are kept.
+    folder = os.path.basename((series.get("path") or "").rstrip("/")) or title_year
+    parent = os.path.dirname(os.path.relpath(series_dir, root))
+    parts = ["TV"] + [p for p in parent.split(os.sep) if p] + [sanitize(folder, "Show"), stem]
     return "/".join(parts)
 
 
